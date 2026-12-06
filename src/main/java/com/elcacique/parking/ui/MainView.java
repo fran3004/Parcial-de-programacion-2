@@ -8,12 +8,17 @@ import com.elcacique.parking.entities.SpotType;
 import com.elcacique.parking.entities.VehicleType;
 import com.elcacique.parking.exceptions.ParkingException;
 import com.elcacique.parking.services.IParkingService;
+import javafx.animation.Animation;
+import javafx.animation.KeyFrame;
+import javafx.animation.Timeline;
 import javafx.beans.property.SimpleStringProperty;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
 import javafx.collections.transformation.FilteredList;
+import javafx.geometry.HPos;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
+import javafx.scene.Node;
 import javafx.scene.Parent;
 import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
@@ -22,12 +27,17 @@ import javafx.scene.control.CheckBox;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.DatePicker;
 import javafx.scene.control.Label;
+import javafx.scene.control.ProgressBar;
+import javafx.scene.control.ScrollPane;
 import javafx.scene.control.Separator;
 import javafx.scene.control.Tab;
 import javafx.scene.control.TabPane;
+import javafx.scene.control.TableCell;
 import javafx.scene.control.TableColumn;
+import javafx.scene.control.TableRow;
 import javafx.scene.control.TableView;
 import javafx.scene.control.TextField;
+import javafx.scene.effect.DropShadow;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
 import javafx.scene.layout.BorderPane;
@@ -40,9 +50,12 @@ import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.scene.paint.Color;
 import javafx.scene.shape.Circle;
+import javafx.stage.Stage;
+import javafx.util.Duration;
 import javafx.util.StringConverter;
 
 import java.io.InputStream;
+import java.net.URL;
 import java.nio.file.Path;
 import java.text.NumberFormat;
 import java.time.LocalDate;
@@ -55,23 +68,34 @@ public class MainView {
 
     private static final DateTimeFormatter DATE_TIME_FMT = ParkingTicket.DATE_TIME_FORMAT;
     private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("dd/MM/yyyy");
+    private static final DateTimeFormatter CLOCK_FMT = DateTimeFormatter.ofPattern("dd/MM/yyyy · HH:mm");
     private static final NumberFormat MONEY_FMT = NumberFormat.getIntegerInstance(Locale.forLanguageTag("es-CO"));
 
     private final IParkingService parkingService;
     private final ObservableList<ParkingTicket> activeTickets = FXCollections.observableArrayList();
     private final FilteredList<ParkingTicket> filteredTickets = new FilteredList<>(activeTickets, t -> true);
 
+    private Stage ownerStage;
+
     private Label carSpotsValueLabel;
     private Label carSpotsSubLabel;
+    private ProgressBar carSpotsBar;
     private VBox carSpotsCard;
+
     private Label motoSpotsValueLabel;
     private Label motoSpotsSubLabel;
+    private ProgressBar motoSpotsBar;
     private VBox motoSpotsCard;
+
     private Label insideCountLabel;
     private Label statusLabel;
+    private Label clockLabel;
 
     private TableView<ParkingTicket> activeTable;
     private TextField searchField;
+
+    private TabPane operationsTabPane;
+    private Tab exitTab;
 
     // Controles de entrada
     private TextField entryPlateField;
@@ -79,6 +103,7 @@ public class MainView {
     private CheckBox entryElectricCheck;
     private Label entryElectricHint;
     private CheckBox entryUseNowCheck;
+    private VBox entryManualDateBox;
     private TextField entryDateTimeField;
 
     // Controles de salida y cobro
@@ -87,6 +112,7 @@ public class MainView {
     private VBox exitKwhBox;
     private TextField exitKwhField;
     private CheckBox exitUseNowCheck;
+    private VBox exitManualDateBox;
     private TextField exitDateTimeField;
 
     // Detalle de cobro
@@ -101,12 +127,17 @@ public class MainView {
     // Controles de anulacion y cierre
     private TextField voidPlateField;
     private CheckBox voidUseNowCheck;
+    private VBox voidManualDateBox;
     private TextField voidDateTimeField;
     private DatePicker closureDatePicker;
     private Label closureSummaryLabel;
 
     public MainView(IParkingService parkingService) {
         this.parkingService = parkingService;
+    }
+
+    public void setOwnerStage(Stage ownerStage) {
+        this.ownerStage = ownerStage;
     }
 
     public Parent build() {
@@ -116,6 +147,7 @@ public class MainView {
         root.setBottom(buildStatusBar());
 
         refreshDashboard();
+        startClock();
         return root;
     }
 
@@ -156,13 +188,15 @@ public class MainView {
         carSpotsValueLabel.getStyleClass().add("kpi-value");
         carSpotsSubLabel = new Label("Ocupados: 0 / 40");
         carSpotsSubLabel.getStyleClass().add("kpi-sub");
-        carSpotsCard = buildKpiCard("CARROS Y CAMIONETAS", carSpotsValueLabel, carSpotsSubLabel);
+        carSpotsBar = createKpiProgressBar();
+        carSpotsCard = buildKpiCard("CARROS Y CAMIONETAS", carSpotsValueLabel, carSpotsSubLabel, carSpotsBar);
 
         motoSpotsValueLabel = new Label("25 libres");
         motoSpotsValueLabel.getStyleClass().add("kpi-value");
         motoSpotsSubLabel = new Label("Ocupados: 0 / 25");
         motoSpotsSubLabel.getStyleClass().add("kpi-sub");
-        motoSpotsCard = buildKpiCard("MOTOS", motoSpotsValueLabel, motoSpotsSubLabel);
+        motoSpotsBar = createKpiProgressBar();
+        motoSpotsCard = buildKpiCard("MOTOS", motoSpotsValueLabel, motoSpotsSubLabel, motoSpotsBar);
 
         header.getChildren().addAll(logoBadge, titleBox, spacer, carSpotsCard, motoSpotsCard);
         return header;
@@ -170,52 +204,64 @@ public class MainView {
 
     private StackPane buildLogoBadge() {
         StackPane container = new StackPane();
-        Circle borderCircle = new Circle(34);
+        container.setMinSize(66, 66);
+        container.setMaxSize(66, 66);
+
+        Circle borderCircle = new Circle(33);
         borderCircle.setFill(Color.WHITE);
         borderCircle.setStroke(Color.web("#C5A059"));
-        borderCircle.setStrokeWidth(2.5);
+        borderCircle.setStrokeWidth(2.4);
+        borderCircle.setEffect(new DropShadow(8, Color.rgb(0, 0, 0, 0.35)));
         container.getChildren().add(borderCircle);
 
         InputStream stream = getClass().getResourceAsStream("/images/logo.jpg");
         if (stream != null) {
-            ImageView imageView = new ImageView(new Image(stream));
-            imageView.setFitWidth(62);
-            imageView.setFitHeight(62);
+            ImageView imageView = new ImageView(new Image(stream, 160, 160, true, true));
+            imageView.setFitWidth(66);
+            imageView.setFitHeight(66);
             imageView.setPreserveRatio(true);
             imageView.setSmooth(true);
-            imageView.setClip(new Circle(31, 31, 31));
+            imageView.setClip(new Circle(33, 33, 30.5));
             container.getChildren().add(imageView);
         }
         return container;
     }
 
-    private VBox buildKpiCard(String title, Label valueLabel, Label subLabel) {
+    private ProgressBar createKpiProgressBar() {
+        ProgressBar bar = new ProgressBar(0);
+        bar.getStyleClass().add("kpi-progress");
+        bar.setMaxWidth(Double.MAX_VALUE);
+        return bar;
+    }
+
+    private VBox buildKpiCard(String title, Label valueLabel, Label subLabel, ProgressBar bar) {
         Label titleLabel = new Label(title);
         titleLabel.getStyleClass().add("kpi-title");
-        VBox card = new VBox(2, titleLabel, valueLabel, subLabel);
+        VBox card = new VBox(3, titleLabel, valueLabel, subLabel, bar);
         card.getStyleClass().add("kpi-card");
         card.setAlignment(Pos.CENTER_LEFT);
+        VBox.setMargin(bar, new Insets(2, 0, 0, 0));
         return card;
     }
 
     private HBox buildMainContent() {
         HBox content = new HBox(16);
-        content.setPadding(new Insets(16));
+        content.setPadding(new Insets(14, 16, 14, 16));
 
         VBox leftPanel = buildActiveVehiclesPanel();
         VBox rightPanel = buildOperationsPanel();
 
         HBox.setHgrow(leftPanel, Priority.ALWAYS);
-        rightPanel.setMinWidth(410);
-        rightPanel.setPrefWidth(430);
-        rightPanel.setMaxWidth(470);
+        rightPanel.setMinWidth(420);
+        rightPanel.setPrefWidth(445);
+        rightPanel.setMaxWidth(480);
 
         content.getChildren().addAll(leftPanel, rightPanel);
         return content;
     }
 
     private VBox buildActiveVehiclesPanel() {
-        VBox panel = new VBox(12);
+        VBox panel = new VBox(11);
         panel.getStyleClass().add("card-panel");
 
         HBox topRow = new HBox(10);
@@ -224,83 +270,150 @@ public class MainView {
         Label sectionTitle = new Label("Vehículos adentro");
         sectionTitle.getStyleClass().add("section-title");
 
-        insideCountLabel = new Label("(0)");
-        insideCountLabel.getStyleClass().add("hint-label");
+        insideCountLabel = new Label("0 adentro");
+        insideCountLabel.getStyleClass().add("count-pill");
 
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
 
         searchField = new TextField();
         searchField.setPromptText("Buscar por placa o recibo...");
-        searchField.setPrefWidth(210);
+        searchField.setPrefWidth(225);
         searchField.textProperty().addListener((obs, oldVal, newVal) -> applyTableFilter(newVal));
 
         topRow.getChildren().addAll(sectionTitle, insideCountLabel, spacer, searchField);
 
         activeTable = new TableView<>(filteredTickets);
-        activeTable.setPlaceholder(new Label("No hay vehículos en el parqueadero en este momento."));
+        Label placeholder = new Label("No hay vehículos en el parqueadero en este momento.");
+        placeholder.getStyleClass().add("table-placeholder");
+        activeTable.setPlaceholder(placeholder);
         activeTable.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
         VBox.setVgrow(activeTable, Priority.ALWAYS);
 
         TableColumn<ParkingTicket, String> idCol = new TableColumn<>("Recibo");
         idCol.setCellValueFactory(data -> new SimpleStringProperty(data.getValue().getId()));
-        idCol.setPrefWidth(80);
+        idCol.setPrefWidth(88);
+        idCol.setCellFactory(col -> createStyledCell("cell-receipt"));
 
         TableColumn<ParkingTicket, String> plateCol = new TableColumn<>("Placa");
         plateCol.setCellValueFactory(data -> new SimpleStringProperty(data.getValue().getVehicle().getPlate()));
-        plateCol.setPrefWidth(95);
+        plateCol.setPrefWidth(105);
+        plateCol.setCellFactory(col -> createStyledCell("cell-plate"));
 
         TableColumn<ParkingTicket, String> typeCol = new TableColumn<>("Tipo");
         typeCol.setCellValueFactory(data -> new SimpleStringProperty(data.getValue().getVehicle().getVehicleType().getLabel()));
-        typeCol.setPrefWidth(100);
+        typeCol.setPrefWidth(110);
+        typeCol.setCellFactory(col -> createStyledCell("cell-center"));
 
         TableColumn<ParkingTicket, String> electricCol = new TableColumn<>("Eléctrico");
         electricCol.setCellValueFactory(data -> new SimpleStringProperty(data.getValue().getVehicle().isElectric() ? "Sí" : "No"));
-        electricCol.setPrefWidth(75);
-
-        TableColumn<ParkingTicket, String> entryCol = new TableColumn<>("Ingreso");
-        entryCol.setCellValueFactory(data -> new SimpleStringProperty(data.getValue().getEntryTime().format(DATE_TIME_FMT)));
-        entryCol.setPrefWidth(135);
-
-        activeTable.getColumns().addAll(java.util.List.of(idCol, plateCol, typeCol, electricCol, entryCol));
-
-        // Al seleccionar una fila se cargan los campos de salida y anulacion
-        activeTable.getSelectionModel().selectedItemProperty().addListener((obs, oldSel, selected) -> {
-            if (selected != null) {
-                String plate = selected.getVehicle().getPlate();
-                exitPlateField.setText(plate);
-                voidPlateField.setText(plate);
-                updateExitVehiclePreview(plate);
+        electricCol.setPrefWidth(92);
+        electricCol.setCellFactory(col -> new TableCell<>() {
+            @Override
+            protected void updateItem(String item, boolean empty) {
+                super.updateItem(item, empty);
+                if (empty || item == null) {
+                    setGraphic(null);
+                    setText(null);
+                } else {
+                    boolean isElectric = "Sí".equals(item);
+                    Label pill = new Label(isElectric ? "⚡ Sí" : "No");
+                    pill.getStyleClass().add(isElectric ? "table-pill-yes" : "table-pill-no");
+                    setGraphic(pill);
+                    setText(null);
+                    setAlignment(Pos.CENTER);
+                }
             }
         });
 
-        Label tipLabel = new Label("Consejo: seleccione un vehículo de la tabla para cobrar o anular más rápido.");
+        TableColumn<ParkingTicket, String> entryCol = new TableColumn<>("Ingreso");
+        entryCol.setCellValueFactory(data -> new SimpleStringProperty(data.getValue().getEntryTime().format(DATE_TIME_FMT)));
+        entryCol.setPrefWidth(145);
+        entryCol.setCellFactory(col -> createStyledCell("cell-center"));
+
+        activeTable.getColumns().addAll(java.util.List.of(idCol, plateCol, typeCol, electricCol, entryCol));
+
+        // Clic carga placa; doble clic abre directamente la pestana de Salida y cobro
+        activeTable.setRowFactory(tv -> {
+            TableRow<ParkingTicket> row = new TableRow<>();
+            row.setOnMouseClicked(event -> {
+                if (event.getClickCount() == 2 && !row.isEmpty()) {
+                    ParkingTicket selected = row.getItem();
+                    loadSelectedTicketIntoForms(selected);
+                    if (operationsTabPane != null && exitTab != null) {
+                        operationsTabPane.getSelectionModel().select(exitTab);
+                    }
+                }
+            });
+            return row;
+        });
+
+        activeTable.getSelectionModel().selectedItemProperty().addListener((obs, oldSel, selected) -> {
+            if (selected != null) {
+                loadSelectedTicketIntoForms(selected);
+            }
+        });
+
+        Label tipLabel = new Label("Consejo: clic para cargar la placa; doble clic para cobrar directo en Salida y cobro.");
         tipLabel.getStyleClass().add("hint-label");
+        tipLabel.setWrapText(true);
 
         panel.getChildren().addAll(topRow, activeTable, tipLabel);
         return panel;
     }
 
+    private TableCell<ParkingTicket, String> createStyledCell(String styleClass) {
+        return new TableCell<>() {
+            @Override
+            protected void updateItem(String item, boolean empty) {
+                super.updateItem(item, empty);
+                getStyleClass().remove(styleClass);
+                if (empty || item == null) {
+                    setText(null);
+                } else {
+                    setText(item);
+                    getStyleClass().add(styleClass);
+                }
+            }
+        };
+    }
+
+    private void loadSelectedTicketIntoForms(ParkingTicket selected) {
+        String plate = selected.getVehicle().getPlate();
+        exitPlateField.setText(plate);
+        voidPlateField.setText(plate);
+        updateExitVehiclePreview(plate);
+    }
+
     private VBox buildOperationsPanel() {
-        VBox container = new VBox(12);
+        VBox container = new VBox(8);
         container.getStyleClass().add("card-panel");
 
-        TabPane tabPane = new TabPane();
-        tabPane.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
-        VBox.setVgrow(tabPane, Priority.ALWAYS);
+        operationsTabPane = new TabPane();
+        operationsTabPane.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
+        VBox.setVgrow(operationsTabPane, Priority.ALWAYS);
 
-        Tab entryTab = new Tab("Entrada", buildEntryTab());
-        Tab exitTab = new Tab("Salida y cobro", buildExitTab());
-        Tab manageTab = new Tab("Anular y cierre", buildVoidAndClosureTab());
+        Tab entryTab = new Tab("Entrada", wrapInScrollPane(buildEntryTab()));
+        exitTab = new Tab("Salida y cobro", wrapInScrollPane(buildExitTab()));
+        Tab manageTab = new Tab("Anular y cierre", wrapInScrollPane(buildVoidAndClosureTab()));
 
-        tabPane.getTabs().addAll(entryTab, exitTab, manageTab);
-        container.getChildren().add(tabPane);
+        operationsTabPane.getTabs().addAll(entryTab, exitTab, manageTab);
+        container.getChildren().add(operationsTabPane);
         return container;
     }
 
+    private ScrollPane wrapInScrollPane(Node content) {
+        ScrollPane scroll = new ScrollPane(content);
+        scroll.getStyleClass().add("tab-scroll");
+        scroll.setFitToWidth(true);
+        scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        scroll.setVbarPolicy(ScrollPane.ScrollBarPolicy.AS_NEEDED);
+        return scroll;
+    }
+
     private VBox buildEntryTab() {
-        VBox box = new VBox(12);
-        box.setPadding(new Insets(14, 4, 6, 4));
+        VBox box = new VBox(8);
+        box.setPadding(new Insets(8, 2, 4, 2));
 
         Label title = new Label("Registrar entrada de vehículo");
         title.getStyleClass().add("section-title");
@@ -316,9 +429,11 @@ public class MainView {
         entryTypeCombo.setValue(VehicleType.CAR);
         entryTypeCombo.setMaxWidth(Double.MAX_VALUE);
 
-        entryElectricCheck = new CheckBox("Vehículo con convenio eléctrico (50 % descuento y carga)");
+        entryElectricCheck = new CheckBox("Vehículo con convenio eléctrico (50 % dto. y carga)");
+        entryElectricCheck.setWrapText(true);
         entryElectricHint = new Label("El convenio eléctrico aplica solo para carros y motos.");
         entryElectricHint.getStyleClass().add("hint-label");
+        entryElectricHint.setWrapText(true);
 
         entryTypeCombo.valueProperty().addListener((obs, oldVal, newType) -> updateElectricOptionForType(newType));
         updateElectricOptionForType(entryTypeCombo.getValue());
@@ -329,10 +444,11 @@ public class MainView {
         Label dateLabel = new Label("Fecha y hora manual (dd/MM/yyyy HH:mm)");
         dateLabel.getStyleClass().add("field-label");
         entryDateTimeField = new TextField(LocalDateTime.now().format(DATE_TIME_FMT));
-        entryDateTimeField.setDisable(true);
+        entryManualDateBox = new VBox(4, dateLabel, entryDateTimeField);
+        setNodeVisible(entryManualDateBox, false);
 
         entryUseNowCheck.selectedProperty().addListener((obs, oldVal, useNow) -> {
-            entryDateTimeField.setDisable(useNow);
+            setNodeVisible(entryManualDateBox, !useNow);
             if (!useNow) {
                 entryDateTimeField.setText(LocalDateTime.now().format(DATE_TIME_FMT));
                 entryDateTimeField.requestFocus();
@@ -344,14 +460,7 @@ public class MainView {
         registerButton.setMaxWidth(Double.MAX_VALUE);
         registerButton.setOnAction(e -> handleRegisterEntry());
 
-        Label ratesNote = new Label(
-                "Tarifas (fracción de 15 min · primeros 10 min gratis):\n"
-                        + "• Carro: $1.200 (máx. 24 h: $25.000)\n"
-                        + "• Camioneta: $1.500 (máx. 24 h: $30.000)\n"
-                        + "• Moto: $600 (máx. 24 h: $10.000)\n"
-                        + "• Nocturno (10:00 p. m. - 5:59 a. m.): +20 % · Energía: $900/kWh");
-        ratesNote.getStyleClass().add("hint-label");
-        ratesNote.setWrapText(true);
+        VBox ratesCard = buildRatesCard();
 
         box.getChildren().addAll(
                 title,
@@ -360,17 +469,52 @@ public class MainView {
                 new VBox(4, entryElectricCheck, entryElectricHint),
                 new Separator(),
                 entryUseNowCheck,
-                new VBox(4, dateLabel, entryDateTimeField),
+                entryManualDateBox,
                 registerButton,
-                new Separator(),
-                ratesNote
+                ratesCard
         );
         return box;
     }
 
+    private VBox buildRatesCard() {
+        VBox card = new VBox(4);
+        card.getStyleClass().add("rates-card");
+
+        Label title = new Label("Tarifas vigentes · fracción 15 min (10 min gratis)");
+        title.getStyleClass().add("rates-card-title");
+
+        GridPane grid = new GridPane();
+        grid.setHgap(8);
+        grid.setVgap(2);
+        ColumnConstraints c1 = new ColumnConstraints();
+        c1.setPercentWidth(36);
+        ColumnConstraints c2 = new ColumnConstraints();
+        c2.setPercentWidth(64);
+        grid.getColumnConstraints().addAll(c1, c2);
+
+        addRateRow(grid, 0, "Carro", "$1.200 / frac. · máx. 24 h: $25.000");
+        addRateRow(grid, 1, "Camioneta", "$1.500 / frac. · máx. 24 h: $30.000");
+        addRateRow(grid, 2, "Moto", "$600 / frac. · máx. 24 h: $10.000");
+        addRateRow(grid, 3, "Recargo noct.", "+20 % (10:00 p. m. - 5:59 a. m.)");
+        addRateRow(grid, 4, "Carga eléctrica", "$900 / kWh (máx. 80 kWh)");
+
+        card.getChildren().addAll(title, grid);
+        return card;
+    }
+
+    private void addRateRow(GridPane grid, int row, String label, String detail) {
+        Label k = new Label(label + ":");
+        k.getStyleClass().add("rates-card-title");
+        Label v = new Label(detail);
+        v.getStyleClass().add("rates-card-item");
+        v.setWrapText(true);
+        grid.add(k, 0, row);
+        grid.add(v, 1, row);
+    }
+
     private VBox buildExitTab() {
-        VBox box = new VBox(10);
-        box.setPadding(new Insets(14, 4, 6, 4));
+        VBox box = new VBox(8);
+        box.setPadding(new Insets(8, 2, 4, 2));
 
         Label title = new Label("Registrar salida y cobro");
         title.getStyleClass().add("section-title");
@@ -383,6 +527,8 @@ public class MainView {
 
         exitVehicleBadge = new Label("Seleccione o escriba una placa activa");
         exitVehicleBadge.getStyleClass().add("badge-standard");
+        exitVehicleBadge.setWrapText(true);
+        exitVehicleBadge.setMaxWidth(Double.MAX_VALUE);
 
         Label kwhLabel = new Label("Energía cargada en batería (kWh, máx. 80)");
         kwhLabel.getStyleClass().add("field-label");
@@ -397,10 +543,11 @@ public class MainView {
         Label dateLabel = new Label("Fecha y hora de salida manual (dd/MM/yyyy HH:mm)");
         dateLabel.getStyleClass().add("field-label");
         exitDateTimeField = new TextField(LocalDateTime.now().format(DATE_TIME_FMT));
-        exitDateTimeField.setDisable(true);
+        exitManualDateBox = new VBox(4, dateLabel, exitDateTimeField);
+        setNodeVisible(exitManualDateBox, false);
 
         exitUseNowCheck.selectedProperty().addListener((obs, oldVal, useNow) -> {
-            exitDateTimeField.setDisable(useNow);
+            setNodeVisible(exitManualDateBox, !useNow);
             if (!useNow) {
                 exitDateTimeField.setText(LocalDateTime.now().format(DATE_TIME_FMT));
                 exitDateTimeField.requestFocus();
@@ -420,7 +567,7 @@ public class MainView {
                 exitVehicleBadge,
                 exitKwhBox,
                 exitUseNowCheck,
-                new VBox(4, dateLabel, exitDateTimeField),
+                exitManualDateBox,
                 chargeButton,
                 receiptBox
         );
@@ -428,19 +575,20 @@ public class MainView {
     }
 
     private VBox buildReceiptBox() {
-        VBox receipt = new VBox(6);
+        VBox receipt = new VBox(4);
         receipt.getStyleClass().add("receipt-box");
 
         receiptHeaderLabel = new Label("Detalle de la cuenta");
-        receiptHeaderLabel.getStyleClass().add("section-title");
+        receiptHeaderLabel.getStyleClass().add("receipt-title");
 
         GridPane grid = new GridPane();
         grid.setHgap(10);
-        grid.setVgap(4);
+        grid.setVgap(2);
         ColumnConstraints c1 = new ColumnConstraints();
         c1.setPercentWidth(48);
         ColumnConstraints c2 = new ColumnConstraints();
         c2.setPercentWidth(52);
+        c2.setHalignment(HPos.RIGHT);
         grid.getColumnConstraints().addAll(c1, c2);
 
         receiptTimeLabel = new Label("-");
@@ -471,15 +619,16 @@ public class MainView {
 
     private void addReceiptRow(GridPane grid, int row, String labelText, Label valueLabel) {
         Label key = new Label(labelText);
-        key.getStyleClass().add("hint-label");
-        valueLabel.setStyle("-fx-font-weight: bold; -fx-text-fill: #0C2340;");
+        key.getStyleClass().add("receipt-key");
+        valueLabel.getStyleClass().add("receipt-value");
+        GridPane.setHalignment(valueLabel, HPos.RIGHT);
         grid.add(key, 0, row);
         grid.add(valueLabel, 1, row);
     }
 
     private VBox buildVoidAndClosureTab() {
-        VBox box = new VBox(12);
-        box.setPadding(new Insets(14, 4, 6, 4));
+        VBox box = new VBox(9);
+        box.setPadding(new Insets(8, 2, 4, 2));
 
         // Seccion de anulacion
         Label voidTitle = new Label("Anular registro por error");
@@ -493,10 +642,14 @@ public class MainView {
         voidUseNowCheck = new CheckBox("Usar hora actual para la anulación");
         voidUseNowCheck.setSelected(true);
 
+        Label voidDateLabel = new Label("Fecha y hora manual (dd/MM/yyyy HH:mm)");
+        voidDateLabel.getStyleClass().add("field-label");
         voidDateTimeField = new TextField(LocalDateTime.now().format(DATE_TIME_FMT));
-        voidDateTimeField.setDisable(true);
+        voidManualDateBox = new VBox(4, voidDateLabel, voidDateTimeField);
+        setNodeVisible(voidManualDateBox, false);
+
         voidUseNowCheck.selectedProperty().addListener((obs, oldVal, useNow) -> {
-            voidDateTimeField.setDisable(useNow);
+            setNodeVisible(voidManualDateBox, !useNow);
             if (!useNow) {
                 voidDateTimeField.setText(LocalDateTime.now().format(DATE_TIME_FMT));
                 voidDateTimeField.requestFocus();
@@ -549,7 +702,7 @@ public class MainView {
                 voidTitle,
                 new VBox(4, voidPlateLabel, voidPlateField),
                 voidUseNowCheck,
-                voidDateTimeField,
+                voidManualDateBox,
                 voidButton,
                 new Separator(),
                 closureTitle,
@@ -561,14 +714,34 @@ public class MainView {
     }
 
     private HBox buildStatusBar() {
-        HBox bar = new HBox();
+        HBox bar = new HBox(12);
         bar.getStyleClass().add("status-bar");
         bar.setAlignment(Pos.CENTER_LEFT);
 
         statusLabel = new Label("Sistema listo · Datos guardados automáticamente en datos/tickets.csv");
         statusLabel.getStyleClass().add("status-text");
-        bar.getChildren().add(statusLabel);
+
+        Region spacer = new Region();
+        HBox.setHgrow(spacer, Priority.ALWAYS);
+
+        clockLabel = new Label(LocalDateTime.now().format(CLOCK_FMT));
+        clockLabel.getStyleClass().add("status-clock");
+
+        bar.getChildren().addAll(statusLabel, spacer, clockLabel);
         return bar;
+    }
+
+    private void startClock() {
+        Timeline clock = new Timeline(new KeyFrame(Duration.seconds(15), e ->
+                clockLabel.setText(LocalDateTime.now().format(CLOCK_FMT))
+        ));
+        clock.setCycleCount(Animation.INDEFINITE);
+        clock.play();
+    }
+
+    private void setNodeVisible(Node node, boolean visible) {
+        node.setVisible(visible);
+        node.setManaged(visible);
     }
 
     private void updateElectricOptionForType(VehicleType type) {
@@ -578,7 +751,7 @@ public class MainView {
         }
         entryElectricCheck.setDisable(!allowElectric);
         entryElectricHint.setText(allowElectric
-                ? "Si aplica convenio, obtiene 50 % de descuento en parqueo y puede cargar energía."
+                ? "Con convenio eléctrico obtiene 50 % de descuento en parqueo y puede cargar energía."
                 : "La camioneta no participa en el convenio eléctrico.");
     }
 
@@ -593,7 +766,7 @@ public class MainView {
 
         String typeName = ticket.getVehicle().getVehicleType().getLabel();
         if (ticket.getVehicle().isElectric()) {
-            exitVehicleBadge.setText(ticket.getId() + " · " + typeName + " eléctrico (convenio activo)");
+            exitVehicleBadge.setText("⚡ " + ticket.getId() + " · " + typeName + " eléctrico (convenio activo)");
             exitVehicleBadge.getStyleClass().setAll("badge-electric");
             setKwhVisible(true);
         } else {
@@ -604,8 +777,7 @@ public class MainView {
     }
 
     private void setKwhVisible(boolean visible) {
-        exitKwhBox.setVisible(visible);
-        exitKwhBox.setManaged(visible);
+        setNodeVisible(exitKwhBox, visible);
         if (!visible) {
             exitKwhField.clear();
         }
@@ -674,6 +846,7 @@ public class MainView {
             confirm.setHeaderText("¿Anular el recibo " + active.getId() + "?");
             confirm.setContentText("Placa: " + active.getVehicle().getPlate()
                     + "\nSe liberará el cupo y no se cobrará ningún valor.");
+            styleAlert(confirm);
             Optional<ButtonType> choice = confirm.showAndWait();
             if (choice.isEmpty() || choice.get() != ButtonType.OK) {
                 return;
@@ -744,9 +917,13 @@ public class MainView {
         }
 
         receiptParkingLabel.setText(formatMoney(detail.getBaseParkingCost()));
-        receiptDiscountLabel.setText(detail.getElectricDiscount() > 0
+
+        boolean hasDiscount = detail.getElectricDiscount() > 0;
+        receiptDiscountLabel.setText(hasDiscount
                 ? "-" + formatMoney(detail.getElectricDiscount())
                 : "$0");
+        receiptDiscountLabel.getStyleClass().setAll(hasDiscount ? "receipt-discount" : "receipt-value");
+
         receiptEnergyLabel.setText(detail.getKwh() > 0.0
                 ? String.format(Locale.US, "%.1f kWh (%s)", detail.getKwh(), formatMoney(detail.getEnergyCost()))
                 : "$0");
@@ -756,18 +933,23 @@ public class MainView {
     private void refreshDashboard() {
         activeTickets.setAll(parkingService.getActiveTickets());
         applyTableFilter(searchField.getText());
-        insideCountLabel.setText("(" + activeTickets.size() + " adentro)");
+        int count = activeTickets.size();
+        insideCountLabel.setText(count == 1 ? "1 vehículo" : count + " vehículos");
 
         int carFree = parkingService.getAvailableSpots(SpotType.CAR_SPOT);
         int carOccupied = parkingService.getOccupiedSpots(SpotType.CAR_SPOT);
+        int carCap = SpotType.CAR_SPOT.getCapacity();
         carSpotsValueLabel.setText(carFree + " libres");
-        carSpotsSubLabel.setText("Ocupados: " + carOccupied + " / " + SpotType.CAR_SPOT.getCapacity());
+        carSpotsSubLabel.setText("Ocupados: " + carOccupied + " / " + carCap);
+        carSpotsBar.setProgress((double) carOccupied / carCap);
         toggleFullStyle(carSpotsCard, carFree == 0);
 
         int motoFree = parkingService.getAvailableSpots(SpotType.MOTORCYCLE_SPOT);
         int motoOccupied = parkingService.getOccupiedSpots(SpotType.MOTORCYCLE_SPOT);
+        int motoCap = SpotType.MOTORCYCLE_SPOT.getCapacity();
         motoSpotsValueLabel.setText(motoFree + " libres");
-        motoSpotsSubLabel.setText("Ocupados: " + motoOccupied + " / " + SpotType.MOTORCYCLE_SPOT.getCapacity());
+        motoSpotsSubLabel.setText("Ocupados: " + motoOccupied + " / " + motoCap);
+        motoSpotsBar.setProgress((double) motoOccupied / motoCap);
         toggleFullStyle(motoSpotsCard, motoFree == 0);
 
         updateExitVehiclePreview(exitPlateField.getText());
@@ -819,6 +1001,17 @@ public class MainView {
         alert.setTitle(title);
         alert.setHeaderText(header);
         alert.setContentText(content);
+        styleAlert(alert);
         alert.showAndWait();
+    }
+
+    private void styleAlert(Alert alert) {
+        URL cssUrl = getClass().getResource("/styles/theme.css");
+        if (cssUrl != null) {
+            alert.getDialogPane().getStylesheets().add(cssUrl.toExternalForm());
+        }
+        if (ownerStage != null && ownerStage.isShowing()) {
+            alert.initOwner(ownerStage);
+        }
     }
 }

@@ -30,6 +30,7 @@ public class Main extends Application {
             alert.setContentText(throwable.getMessage() != null
                     ? throwable.getMessage()
                     : "Consulte los datos ingresados e intente nuevamente.");
+            applyAppTheme(alert, stage);
             alert.showAndWait();
         }));
 
@@ -37,7 +38,7 @@ public class Main extends Application {
             IParkingService parkingService = new ParkingServiceImpl();
             MainView mainView = new MainView(parkingService);
 
-            Scene scene = new Scene(mainView.build(), 1120, 720);
+            Scene scene = new Scene(mainView.build(), 1180, 690);
             URL cssUrl = getClass().getResource("/styles/theme.css");
             if (cssUrl != null) {
                 scene.getStylesheets().add(cssUrl.toExternalForm());
@@ -48,10 +49,13 @@ public class Main extends Application {
                 stage.getIcons().add(new Image(iconStream));
             }
 
+            mainView.setOwnerStage(stage);
+
             stage.setTitle("Parqueadero El Cacique");
             stage.setMinWidth(980);
-            stage.setMinHeight(650);
+            stage.setMinHeight(640);
             stage.setScene(scene);
+            stage.centerOnScreen();
             stage.show();
 
             Platform.runLater(mainView::showStartupWarningsIfAny);
@@ -60,7 +64,18 @@ public class Main extends Application {
             alert.setTitle("Error de archivos");
             alert.setHeaderText("No se pudieron cargar los datos del parqueadero");
             alert.setContentText(e.getMessage());
+            applyAppTheme(alert, stage);
             alert.showAndWait();
+        }
+    }
+
+    private void applyAppTheme(Alert alert, Stage owner) {
+        URL cssUrl = getClass().getResource("/styles/theme.css");
+        if (cssUrl != null) {
+            alert.getDialogPane().getStylesheets().add(cssUrl.toExternalForm());
+        }
+        if (owner != null && owner.isShowing()) {
+            alert.initOwner(owner);
         }
     }
 }
