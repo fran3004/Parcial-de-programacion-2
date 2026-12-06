@@ -1,10 +1,18 @@
 package com.elcacique.parking;
 
+import com.elcacique.parking.exceptions.DataAccessException;
+import com.elcacique.parking.services.IParkingService;
+import com.elcacique.parking.services.ParkingServiceImpl;
+import com.elcacique.parking.ui.MainView;
 import javafx.application.Application;
+import javafx.application.Platform;
 import javafx.scene.Scene;
-import javafx.scene.control.Label;
-import javafx.scene.layout.StackPane;
+import javafx.scene.control.Alert;
+import javafx.scene.image.Image;
 import javafx.stage.Stage;
+
+import java.io.InputStream;
+import java.net.URL;
 
 public class Main extends Application {
 
@@ -14,12 +22,45 @@ public class Main extends Application {
 
     @Override
     public void start(Stage stage) {
-        Label welcomeLabel = new Label("Parqueadero El Cacique");
-        StackPane root = new StackPane(welcomeLabel);
-        Scene scene = new Scene(root, 960, 640);
+        // Evita que un error no controlado cierre la aplicacion
+        Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> Platform.runLater(() -> {
+            Alert alert = new Alert(Alert.AlertType.ERROR);
+            alert.setTitle("Error");
+            alert.setHeaderText("Ocurrió un error inesperado");
+            alert.setContentText(throwable.getMessage() != null
+                    ? throwable.getMessage()
+                    : "Consulte los datos ingresados e intente nuevamente.");
+            alert.showAndWait();
+        }));
 
-        stage.setTitle("Parqueadero El Cacique");
-        stage.setScene(scene);
-        stage.show();
+        try {
+            IParkingService parkingService = new ParkingServiceImpl();
+            MainView mainView = new MainView(parkingService);
+
+            Scene scene = new Scene(mainView.build(), 1120, 720);
+            URL cssUrl = getClass().getResource("/styles/theme.css");
+            if (cssUrl != null) {
+                scene.getStylesheets().add(cssUrl.toExternalForm());
+            }
+
+            InputStream iconStream = getClass().getResourceAsStream("/images/logo.jpg");
+            if (iconStream != null) {
+                stage.getIcons().add(new Image(iconStream));
+            }
+
+            stage.setTitle("Parqueadero El Cacique");
+            stage.setMinWidth(980);
+            stage.setMinHeight(650);
+            stage.setScene(scene);
+            stage.show();
+
+            Platform.runLater(mainView::showStartupWarningsIfAny);
+        } catch (DataAccessException e) {
+            Alert alert = new Alert(Alert.AlertType.ERROR);
+            alert.setTitle("Error de archivos");
+            alert.setHeaderText("No se pudieron cargar los datos del parqueadero");
+            alert.setContentText(e.getMessage());
+            alert.showAndWait();
+        }
     }
 }
