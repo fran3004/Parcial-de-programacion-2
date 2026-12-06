@@ -262,7 +262,7 @@ public class MainView {
         entryCol.setCellValueFactory(data -> new SimpleStringProperty(data.getValue().getEntryTime().format(DATE_TIME_FMT)));
         entryCol.setPrefWidth(135);
 
-        activeTable.getColumns().addAll(idCol, plateCol, typeCol, electricCol, entryCol);
+        activeTable.getColumns().addAll(java.util.List.of(idCol, plateCol, typeCol, electricCol, entryCol));
 
         // Al seleccionar una fila se cargan los campos de salida y anulacion
         activeTable.getSelectionModel().selectedItemProperty().addListener((obs, oldSel, selected) -> {
