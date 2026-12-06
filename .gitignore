@@ -1,0 +1,15 @@
+# Compilacion Maven
+target/
+
+# Archivos de IDE
+.idea/
+*.iml
+out/
+.vscode/
+
+# Datos generados en ejecucion
+datos/
+
+# Sistema operativo
+.DS_Store
+Thumbs.db
